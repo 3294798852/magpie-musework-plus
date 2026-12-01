@@ -14,8 +14,8 @@ magpie 宿主
    │                                                   POST /api/v1/sessions/{id}/delete
    │  ③ /v1/magpie/quotas      → auth.usage()        → GET  /api/v1/credits/balance
    │                                                   GET  /api/v1/subscription
-   │  ④ 每日签到               → auth.checkin()      → GET  /api/v1/daily-rewards/status
-   │                                                   POST /api/v1/daily-rewards/claim
+   │  ④ 每日签到               → auth.checkin()      → GET  /api/v1/rewards-center/overview
+   │                                                   （旧 /api/v1/daily-rewards/* 已 404，仅作兼容回退）
    └─ 登录/续期                → auth.methods/refresh → POST /api/v2/auth/sessions
                                                        POST /api/v1/auth/tokens/refresh
                                                        GET  /api/v1/users/self
@@ -238,33 +238,35 @@ GET /api/v1/subscription
 
 ## 7. 签到链路
 
+> ⚠ 2026-12 实测：旧的 `/api/v1/daily-rewards/*` 已返回 `404 page not found`。
+> 官方桌面端 10.0.8 与网页版都已移除每日奖励界面，也没有新的领取端点；
+> 每日积分改为每天 00:00 自动刷新。插件因此改为读奖励中心概览，
+> 旧接口只在概览显示 `checkin.available:true` 的灰度账号上尝试（并容忍 404）。
+
+现行状态接口：
+
+```http
+GET /api/v1/rewards-center/overview?timezone=Asia/Shanghai
+```
+
+```json
+{"data":{"credits":{"total_earned":200,"current_month_earned":200},
+  "referral_voucher":{"available":true,"balance_amount":0,"pending_amount":0,
+    "total_earned_amount":0,"currency":"USD"},
+  "checkin":{"available":false},
+  "server_time":1796100463939,"timezone":"Asia/Shanghai"},"result":"ok"}
+```
+
+映射：`checkin.claimed_today` → `done`；`checkin.available:false` → `inactive`
+（官方活动已下线）；`available:true` 时继续尝试旧链路，若旧接口仍是 404 则返回
+`inactive`，不再把「端点被移除」当成签到失败。
+
+旧接口（已下线，仅兼容/回退）：
+
 ```http
 GET /api/v1/daily-rewards/status
-```
-
-```json
-{"data":{"server_now":1794688853877,"claimed_today":false,"claimable":true,
-  "continuous_days":0,"today_reward":50,"monthly_claimed":0,
-  "next_claim_at":1794758400000,"reward_steps":[50,100,150,200,300]},"result":"ok"}
-```
-
-可领 → 
-
-```http
 POST /api/v1/daily-rewards/claim
-Content-Type: application/json
-
-{}
 ```
-
-```json
-{"data":{"claimed_today":true,"claimable":false,"continuous_days":1,
-  "today_reward":100,"monthly_claimed":50,"next_claim_at":1794758400000,
-  "reward_steps":[50,100,150,200,300],"already_claimed":false,"granted_credits":50},"result":"ok"}
-```
-
-映射：`claimed_today`/`!claimable` → `done`；`granted_credits>0` → `claimed`；
-401 → `failed`。领取后 `today_reward` 变下一档。
 
 ## 8. 宿主侧（Magpie → 插件）
 

@@ -138,7 +138,12 @@ export function httpError(status, body, prefix = "MuseWork") {
   let mapped = upstreamStatus(code, status)
   // 端点 404（API 改路径）不是「模型不存在」；404 会让宿主只搁置模型，改成上游故障。
   if (mapped === 404 && !/MODEL_NOT_FOUND|NO_SUCH_MODEL|MODEL_UNAVAILABLE/i.test(code)) mapped = 502
-  const error = upstreamError(`${prefix} 上游返回 ${code || status}：${message}`, mapped, { upstreamCode: code })
+  // upstreamStatus 保留原始 HTTP 状态：调用方需要区分「端点被移除（404）」
+  // 和真正的上游故障（mapped 后可能都是 502）。
+  const error = upstreamError(`${prefix} 上游返回 ${code || status}：${message}`, mapped, {
+    upstreamCode: code,
+    upstreamStatus: status,
+  })
   if (mapped === 401) error.sessionExpired = true
   if (mapped === 403) error.permissionDenied = true
   return error

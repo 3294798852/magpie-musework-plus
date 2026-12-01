@@ -1,12 +1,13 @@
 // magpie 插件：MuseWork（Muse AI 的 AI 工作伙伴）
 //
-// 上游是 MuseWork 桌面端（musa-bridge 10.0.3）自己的私有后端：
+// 上游是 MuseWork 桌面端（musa-bridge，取证版 10.0.3 / 现行 10.0.8）自己的私有后端：
 //   · 登录：浏览器登录 / 本机客户端导入 / 粘贴 access_token；Bearer + refresh_token Cookie
 //   · 目录：GET /api/v1/sessions/models
 //   · 对话：POST /api/v1/chat/completions（有状态智能体，SSE）
 //   · 额度：GET /api/v1/credits/balance + /api/v1/subscription
+//   · 签到：GET /api/v1/rewards-center/overview（旧 /api/v1/daily-rewards/* 已移除）
 //
-// 协议取证：解包 MuseWork-10.0.3-x64.exe → app.asar → dist-electron/main.cjs 与
+// 协议取证：解包 MuseWork-10.0.8-amd64.deb → app.asar → dist-electron/main.cjs 与
 // dist/assets/*.js。端点、请求体字段、SSE 事件名都能在客户端自己的代码里逐字找到。
 
 import { createHash } from "node:crypto"
@@ -40,7 +41,7 @@ import {
   resolveAgentChannel,
   staticModels,
 } from "./src/catalog.mjs"
-import { museChat, prepareChat, reasoningEffortOf } from "./src/chat.mjs"
+import { museChat, prepareChat, reasoningEffortOf, timezoneOf } from "./src/chat.mjs"
 import { loadDevice } from "./src/device.mjs"
 import { createAccountLimiters } from "./src/semaphore.mjs"
 import {
@@ -55,6 +56,7 @@ import {
 import {
   claimDailyReward,
   fetchDailyRewardStatus,
+  fetchRewardsOverview,
   usageOf,
 } from "./src/usage.mjs"
 
@@ -437,12 +439,39 @@ export const MuseWorkAuthPlugin = async (_ctx = {}, options = {}) => {
         }
       },
 
-      // ═══ ⑥ 签到：每日奖励（D1 50 → D2 100 → … → D5+ 300）══════════
+      // ═══ ⑥ 签到：奖励中心状态 + 旧每日奖励接口（兼容回退）═════════
       async checkin(getAuth) {
         const auth = await getAuth()
         if (!auth?.access) return { outcome: "failed", message: "未登录" }
+        const info = { token: auth.access, device }
+        let overview = null
         try {
-          const status = await fetchDailyRewardStatus(fetchImpl, { token: auth.access, device })
+          // 现行 API：奖励中心概览。旧 /api/v1/daily-rewards/* 已被上游移除，
+          // 先看概览可以避免每天都对已知 404 的端点发请求。
+          try {
+            overview = await fetchRewardsOverview(fetchImpl, { ...info, timezone: timezoneOf() })
+          } catch (error) {
+            if (Number(error?.upstreamStatus) !== 404) throw error
+          }
+
+          if (overview) {
+            if (overview.claimedToday) {
+              return {
+                outcome: "done",
+                ...(overview.continuousDays > 0 ? { streak: overview.continuousDays } : {}),
+                message: `今天已签到（连续 ${overview.continuousDays} 天，本月已领 ${overview.monthlyClaimed} 积分）`,
+              }
+            }
+            if (!overview.available) {
+              return {
+                outcome: "inactive",
+                message: "MuseWork 已下线每日签到（官方客户端与网页版均已移除），每日积分由系统在 00:00 自动刷新",
+              }
+            }
+            // available 为 true 的灰度账号：继续尝试旧领取链路，旧接口仍在时照常领取。
+          }
+
+          const status = await fetchDailyRewardStatus(fetchImpl, info)
           if (status.claimedToday) {
             return {
               outcome: "done",
@@ -454,7 +483,7 @@ export const MuseWorkAuthPlugin = async (_ctx = {}, options = {}) => {
             return { outcome: "inactive", message: "当前没有可领取的每日奖励（活动未开启或已结束）" }
           }
 
-          const claimed = await claimDailyReward(fetchImpl, { token: auth.access, device })
+          const claimed = await claimDailyReward(fetchImpl, info)
           balances.invalidate(cacheKeyOf(auth))
           if (claimed.alreadyClaimed || (claimed.claimedToday && claimed.grantedCredits === 0)) {
             return {
@@ -475,6 +504,14 @@ export const MuseWorkAuthPlugin = async (_ctx = {}, options = {}) => {
         } catch (error) {
           if (isAuthFailure(error)) {
             return { outcome: "failed", message: "MuseWork 登录已失效，请重新登录" }
+          }
+          if (Number(error?.upstreamStatus) === 404) {
+            return {
+              outcome: "inactive",
+              message: overview
+                ? "MuseWork 奖励中心显示可签到，但官方已移除签到领取接口，请在官方客户端查看"
+                : "MuseWork 已下线每日签到（接口 404），每日积分由系统在 00:00 自动刷新",
+            }
           }
           return { outcome: "failed", message: String(error?.message ?? error) }
         }
