@@ -81,7 +81,7 @@ export function usageOf(balance, accountId = "") {
   }
 }
 
-/** 每日奖励状态：GET /api/v1/daily-rewards/status */
+/** 每日奖励状态：GET /api/v1/daily-rewards/status（旧接口，上游已移除） */
 export async function fetchDailyRewardStatus(fetchImpl, { token, device, signal } = {}) {
   const { response, body } = await requestJson(fetchImpl, `${BASE}${PATHS.dailyStatus}`, {
     method: "GET",
@@ -108,7 +108,7 @@ export async function fetchDailyRewardStatus(fetchImpl, { token, device, signal 
   }
 }
 
-/** 领取每日奖励：POST /api/v1/daily-rewards/claim */
+/** 领取每日奖励：POST /api/v1/daily-rewards/claim（旧接口，上游已移除） */
 export async function claimDailyReward(fetchImpl, { token, device, signal } = {}) {
   const { response, body } = await requestJson(fetchImpl, `${BASE}${PATHS.dailyClaim}`, {
     method: "POST",
@@ -131,5 +131,41 @@ export async function claimDailyReward(fetchImpl, { token, device, signal } = {}
     monthlyClaimed: number(data.monthly_claimed),
     todayReward: number(data.today_reward),
     nextClaimAt: number(data.next_claim_at),
+  }
+}
+
+/**
+ * 奖励中心概览：GET /api/v1/rewards-center/overview?timezone=…
+ *
+ * 现行 API（桌面端 10.0.8 / 网页版在用）。签到不再是独立接口：
+ * 状态在 `checkin` 字段里，没有独立 claim 端点；官方客户端也只展示状态。
+ * 旧接口 /api/v1/daily-rewards/* 已返回 404，保留它只为兼容回退。
+ */
+export async function fetchRewardsOverview(fetchImpl, { token, device, timezone, signal } = {}) {
+  const url = new URL(`${BASE}${PATHS.rewardsOverview}`)
+  if (timezone) url.searchParams.set("timezone", timezone)
+  const { response, body } = await requestJson(fetchImpl, url.toString(), {
+    method: "GET",
+    headers: authHeaders(token, device),
+    signal,
+    timeoutMs: 20_000,
+    maxBytes: 1024 * 1024,
+  })
+  if (!response.ok) throw httpError(response.status, body)
+  const data = unwrap(body)
+  if (!data || typeof data !== "object") {
+    throw upstreamError("MuseWork 奖励中心响应为空", 502, { internal: true })
+  }
+  const checkin = data.checkin && typeof data.checkin === "object" ? data.checkin : {}
+  return {
+    available: checkin.available === true,
+    // 官方字段名未在文档中固定：兼容几种常见写法。
+    claimedToday: checkin.claimed_today === true
+      || checkin.checked_in_today === true
+      || checkin.today_claimed === true,
+    continuousDays: number(checkin.continuous_days ?? checkin.streak_days ?? checkin.streak),
+    todayReward: number(checkin.today_reward ?? checkin.today_reward_credits),
+    monthlyClaimed: number(checkin.monthly_claimed ?? checkin.monthly_claimed_credits),
+    nextClaimAt: number(checkin.next_claim_at),
   }
 }

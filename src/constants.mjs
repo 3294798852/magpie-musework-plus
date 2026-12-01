@@ -29,7 +29,11 @@ export const PATHS = Object.freeze({
   // 额度：GET /api/v1/credits/balance / GET /api/v1/subscription
   balance: "/api/v1/credits/balance",
   subscription: "/api/v1/subscription",
-  // 每日奖励（签到）：GET /api/v1/daily-rewards/status / POST /api/v1/daily-rewards/claim
+  // 奖励中心（现行）：GET /api/v1/rewards-center/overview?timezone=…
+  // 返回 {credits,referral_voucher,checkin:{available,…}}，签到状态在 checkin 里。
+  rewardsOverview: "/api/v1/rewards-center/overview",
+  // 旧「每日奖励」接口。上游已移除（实测 2026-12-01 GET/POST 均为 404），
+  // 官方桌面端 10.0.8 与网页版都不再调用；保留常量只用于兼容/回退探测。
   dailyStatus: "/api/v1/daily-rewards/status",
   dailyClaim: "/api/v1/daily-rewards/claim",
 })

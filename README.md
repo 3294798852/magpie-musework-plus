@@ -1,6 +1,6 @@
 # MuseWork Plus
 
-把 [MuseWork](https://museai.im) 接入 Magpie，支持客户端函数调用、流式文本与推理、图片输入、模型目录、积分额度和每日签到。基于 [baijiu666/magpie-MuseWork](https://github.com/baijiu666/magpie-MuseWork) 改进，沿用 MIT 许可证。
+把 [MuseWork](https://museai.im) 接入 Magpie，支持客户端函数调用、流式文本与推理、图片输入、模型目录、积分额度和签到状态探测。基于 [baijiu666/magpie-MuseWork](https://github.com/baijiu666/magpie-MuseWork) 改进，沿用 MIT 许可证。
 
 ## 安装
 

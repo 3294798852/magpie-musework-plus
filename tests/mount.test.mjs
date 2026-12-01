@@ -43,7 +43,7 @@ const CHAT_FRAMES = [
   sse("session.idle", { session_id: "s1" }, 5),
 ]
 
-function fakeFetch({ chatFrames = CHAT_FRAMES, chatStatus = null, dailyClaimed = false } = {}) {
+function fakeFetch({ chatFrames = CHAT_FRAMES, chatStatus = null, dailyClaimed = false, dailyRetired = false, checkinAvailable = false } = {}) {
   const calls = []
   const impl = async (input, init = {}) => {
     const url = typeof input === "string" ? input : String(input?.url || "")
@@ -54,7 +54,20 @@ function fakeFetch({ chatFrames = CHAT_FRAMES, chatStatus = null, dailyClaimed =
     if (url.endsWith("/api/v1/users/self")) {
       return jsonResponse({ data: { id: "10000000001", email: "user@example.com", nickname: "user1" } })
     }
+    if (url.includes("/api/v1/rewards-center/overview")) {
+      return jsonResponse({
+        data: {
+          credits: { total_earned: 200, current_month_earned: 200 },
+          checkin: {
+            available: checkinAvailable,
+            ...(dailyClaimed ? { claimed_today: true, continuous_days: 1, monthly_claimed: 50 } : {}),
+          },
+          server_time: Date.now(),
+        },
+      })
+    }
     if (url.endsWith("/api/v1/daily-rewards/status")) {
+      if (dailyRetired) return jsonResponse({ code: "NOT_FOUND", message: "404 page not found" }, 404)
       return jsonResponse({
         data: {
           server_now: Date.now(),
@@ -273,7 +286,7 @@ test("usage 给出积分窗口", async () => {
 })
 
 test("checkin 可领取时真正领取并返回 claimed", async () => {
-  const { impl, calls } = fakeFetch({ dailyClaimed: false })
+  const { impl, calls } = fakeFetch({ dailyClaimed: false, checkinAvailable: true })
   const plugin = await MuseWorkAuthPlugin({}, { fetch: impl })
   const result = await plugin.auth.checkin(async () => authObject())
   assert.equal(result.outcome, "claimed")
@@ -328,6 +341,35 @@ test("checkin 活动不可领取但今天未签 → inactive（不误报「已�
   const result = await plugin.auth.checkin(async () => authObject())
   assert.equal(result.outcome, "inactive")
   assert.match(result.message, /没有可领取的每日奖励/)
+})
+
+test("奖励中心显示不可签到 → inactive，且不再请求已下线的旧接口", async () => {
+  const { impl, calls } = fakeFetch({ checkinAvailable: false })
+  const plugin = await MuseWorkAuthPlugin({}, { fetch: impl })
+  const result = await plugin.auth.checkin(async () => authObject())
+  assert.equal(result.outcome, "inactive")
+  assert.match(result.message, /已下线每日签到/)
+  assert.ok(calls.some((call) => call.url.includes("/api/v1/rewards-center/overview")))
+  assert.ok(!calls.some((call) => call.url.endsWith("/api/v1/daily-rewards/status")))
+  assert.ok(!calls.some((call) => call.url.endsWith("/api/v1/daily-rewards/claim")))
+})
+
+test("旧签到接口 404 且奖励中心也不可用 → inactive（不报 404 失败）", async () => {
+  const impl = async (input) => {
+    const url = String(input?.url || input)
+    if (url.includes("/api/v1/rewards-center/overview")) {
+      return jsonResponse({ code: "NOT_FOUND", message: "404 page not found" }, 404)
+    }
+    if (url.endsWith("/api/v1/daily-rewards/status")) {
+      return jsonResponse({ code: "NOT_FOUND", message: "404 page not found" }, 404)
+    }
+    return jsonResponse({ code: "NOT_FOUND", message: "not found" }, 404)
+  }
+  const plugin = await MuseWorkAuthPlugin({}, { fetch: impl })
+  const result = await plugin.auth.checkin(async () => authObject())
+  assert.equal(result.outcome, "inactive")
+  assert.match(result.message, /已下线每日签到/)
+  assert.doesNotMatch(result.message, /上游返回/)
 })
 
 test("粘贴 Access Token 登录 → success", async () => {
